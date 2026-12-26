@@ -5,7 +5,7 @@ import { ScanStore, Status, problems } from './scans.js';
 import { Phase, Session } from './session.js';
 
 // Shown in the report. Raise it with every published change.
-const VERSION = '1.4 web 2';
+const VERSION = '1.4.2 web 3';
 const ACCENT = '#F2C14E';
 const FOUND = '#5BD99A';
 const SETTINGS_KEY = 'printscan.settings';
