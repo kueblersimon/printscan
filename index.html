@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'">
+  <meta name="theme-color" content="#101415">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>PrintScan</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <main id="screen-camera" class="screen screen-camera">
+      <header class="top-bar">
+        <div class="chip-row">
+          <button type="button" id="toggle-glare" class="chip active">No glare</button>
+          <button type="button" id="toggle-auto" class="chip">Auto</button>
+          <button type="button" id="toggle-torch" class="chip" hidden>Flash</button>
+        </div>
+        <button type="button" id="btn-info" class="text-btn">Info</button>
+      </header>
+
+      <section class="preview-stage">
+        <video id="preview-video" class="preview-media" playsinline muted autoplay></video>
+        <canvas id="demo-canvas" class="preview-media" hidden></canvas>
+        <canvas id="overlay-canvas" class="overlay-canvas"></canvas>
+
+        <div id="status-pill" class="status-pill" hidden></div>
+
+        <div id="checkmark" class="checkmark" hidden>
+          <svg class="checkmark-svg" viewBox="0 0 84 84" aria-hidden="true">
+            <circle cx="42" cy="42" r="40" fill="#1F9D61"></circle>
+            <path d="M23.5 43.7 L37 57 L61.3 29.4" fill="none" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span id="checkmark-label" class="checkmark-label" hidden>Recorded</span>
+        </div>
+
+        <div id="live-status" class="live-status" hidden></div>
+
+        <div id="progress-dots" class="progress-dots" hidden>
+          <span class="progress-dot"></span>
+          <span class="progress-dot"></span>
+          <span class="progress-dot"></span>
+          <span class="progress-dot"></span>
+          <span class="progress-dot"></span>
+        </div>
+
+        <button type="button" id="outcome-banner" class="outcome-banner" hidden>
+          <img id="outcome-thumb" class="outcome-thumb" alt="" hidden>
+          <span id="outcome-text" class="outcome-text"></span>
+        </button>
+
+        <div id="start-gate" class="start-gate">
+          <p id="start-message" class="start-message">Point your camera at a printed photo on a plain surface.</p>
+          <button type="button" id="btn-start" class="primary-btn">Start camera</button>
+        </div>
+      </section>
+
+      <section class="mid-controls">
+        <div id="busy-controls" class="action-row" hidden>
+          <button type="button" id="btn-cancel" class="text-btn">Cancel</button>
+          <button type="button" id="btn-finish" class="text-btn">Finish now</button>
+        </div>
+        <div id="idle-controls" class="idle-controls">
+          <div id="zoom-row" class="chip-row" hidden></div>
+          <div class="chip-row">
+            <button type="button" id="toggle-live" class="chip">Live guide</button>
+            <button type="button" id="toggle-mono" class="chip">B&amp;W print</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="bottom-bar">
+        <button type="button" id="btn-scans" class="scans-btn" aria-label="Scans">
+          <img id="scans-thumb" class="scans-thumb" alt="" hidden>
+          <span id="scans-label" class="scans-label">Scans</span>
+          <span id="scans-badge" class="scans-badge" hidden></span>
+        </button>
+
+        <button type="button" id="btn-shutter" class="shutter-btn" aria-label="Scan" disabled>
+          <span class="shutter-inner"></span>
+        </button>
+
+        <button type="button" id="btn-top" class="top-btn" aria-label="Top of print">
+          <span id="top-arrow" class="top-arrow rot-0">↑</span>
+          <span class="top-label">Top</span>
+        </button>
+      </footer>
+    </main>
+
+    <section id="screen-list" class="screen screen-surface" hidden>
+      <header class="screen-header">
+        <h1 id="list-title" class="screen-title">0 scans</h1>
+        <button type="button" id="btn-list-back" class="text-btn">Camera</button>
+      </header>
+      <p id="list-safari-hint" class="safari-hint" hidden>Save your scans: Safari may delete them after 7 days without a visit</p>
+      <p id="list-empty" class="empty-note" hidden>Finished scans appear here.</p>
+      <div id="scan-grid" class="scan-grid"></div>
+    </section>
+
+    <section id="screen-scan" class="screen screen-surface" hidden>
+      <header class="screen-header">
+        <button type="button" id="btn-scan-back" class="text-btn">Back</button>
+        <button type="button" id="btn-scan-share" class="text-btn">Share</button>
+      </header>
+      <div id="scan-viewer" class="scan-viewer">
+        <img id="scan-image" class="scan-image" alt="Scan" hidden>
+        <div id="scan-spinner" class="spinner" hidden></div>
+      </div>
+      <p id="scan-problems" class="scan-problems" hidden></p>
+      <p id="scan-describe" class="scan-describe"></p>
+      <div class="scan-actions">
+        <button type="button" id="btn-rotate" class="text-btn">Rotate</button>
+        <button type="button" id="btn-crop" class="text-btn">Crop</button>
+        <button type="button" id="btn-mono" class="text-btn">B&amp;W</button>
+        <button type="button" id="btn-redo" class="text-btn">Merge again</button>
+        <button type="button" id="btn-delete" class="text-btn danger-btn">Delete</button>
+      </div>
+      <p id="scan-readonly-note" class="readonly-note" hidden>The original shots were removed to save space.</p>
+
+      <div id="delete-dialog" class="modal-backdrop" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="delete-prompt">
+          <p id="delete-prompt" class="modal-text">Delete this scan?</p>
+          <div class="modal-actions">
+            <button type="button" id="btn-delete-keep" class="text-btn">Keep</button>
+            <button type="button" id="btn-delete-confirm" class="text-btn danger-btn">Delete</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-crop" class="screen screen-surface" hidden>
+      <header class="screen-header">
+        <h1 class="screen-title-sm">Drag the corners onto the print</h1>
+      </header>
+      <div class="crop-stage">
+        <canvas id="crop-canvas" class="crop-canvas"></canvas>
+      </div>
+      <footer class="crop-footer">
+        <button type="button" id="btn-crop-cancel" class="text-btn">Cancel</button>
+        <button type="button" id="btn-crop-apply" class="primary-btn">Apply</button>
+      </footer>
+    </section>
+
+    <section id="screen-info" class="screen screen-surface" hidden>
+      <header class="screen-header">
+        <h1 class="screen-title">Tips</h1>
+        <button type="button" id="btn-info-close" class="text-btn">Close</button>
+      </header>
+      <div class="info-list">
+        <article class="tip">
+          <h2>Distance</h2>
+          <p>Fill about three quarters of the view with the print. The rest is needed while you move the phone.</p>
+        </article>
+        <article class="tip">
+          <h2>More detail</h2>
+          <p>After the first picture you may go closer for the four dots, as long as the live view stays sharp. Glare is harder to remove, because the shots overlap less.</p>
+        </article>
+        <article class="tip">
+          <h2>Live guide</h2>
+          <p>An alternative to the four dots. Slide the phone slowly over the print and stop when asked. Green is recorded. Red has a reflection, so move until it turns yellow. The app takes 4 to 6 pictures by itself and stops when the print is covered.</p>
+        </article>
+        <article class="tip">
+          <h2>Glare</h2>
+          <p>Slide the phone, do not tilt it. Glare only moves when the phone moves. Bent prints act like a curved mirror, so press them flat or put them under clean glass.</p>
+        </article>
+        <article class="tip">
+          <h2>Textured paper</h2>
+          <p>Silk and honeycomb papers sparkle, most of all with the flash. Soft daylight from the side works better.</p>
+        </article>
+        <article class="tip">
+          <h2>Older scans</h2>
+          <p>Merge again on a scan uses the current version of the glare removal, as long as its shots are still stored.</p>
+        </article>
+        <article class="tip">
+          <h2>Black and white</h2>
+          <p>B&amp;W print removes blue or orange casts from windows and lamps. You can also switch it later for a finished scan.</p>
+        </article>
+        <article class="tip">
+          <h2>iPhone Pro: keep some distance</h2>
+          <p>The main lens of an iPhone Pro is only sharp from about 25 cm. Choose 2x, hold the phone 25 to 30 cm above the print and let the print fill most of the picture.</p>
+        </article>
+        <article class="tip">
+          <h2>Matte prints</h2>
+          <p>Matte prints need no glare removal, which makes them much faster.</p>
+        </article>
+        <article class="tip">
+          <h2>Keep your scans</h2>
+          <p>Safari may delete scans after 7 days without a visit. Share or save every finished scan, or add this page to the Home Screen: Share button, Add to Home Screen.</p>
+        </article>
+        <article class="tip">
+          <h2>Privacy</h2>
+          <p>Photos are processed on the phone and never uploaded. Scans are saved on this device only.</p>
+        </article>
+        <article class="tip">
+          <p><a class="tip-link" href="licenses.txt" target="_blank" rel="noopener">Licences</a></p>
+        </article>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
