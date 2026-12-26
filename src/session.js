@@ -113,6 +113,8 @@ export class Session {
   #stepping = false;
   #busy = false;
   #saveFailed = false;
+  /** Shots in a row that could not be taken. */
+  #failures = 0;
   #runId = 0;
   #scanId = null;
   #lastId = '';
@@ -219,6 +221,7 @@ export class Session {
     this.#busy = true;
     this.#saveFailed = false;
     this.#retakes = 0;
+    this.#failures = 0;
     this.#live = this.#settings.live && this.#settings.removeGlare;
     this.#scanZoom = this.#settings.zoom;
     const quad = this.#ui.quad ? this.#ui.quad.slice() : null;
@@ -358,9 +361,11 @@ export class Session {
       } else {
         done = target >= 3;
       }
+      this.#failures = 0;
       this.#setUi({
         shots: repeat ? this.#ui.shots : this.#ui.shots + 1,
         phase: Phase.GUIDING,
+        message: null,
         dot: null,
         repeating: false,
       });
@@ -376,18 +381,35 @@ export class Session {
         this.#setUi({ repeating: true });
       }
     } catch (err) {
-      if (this.#runId === run) {
-        await this.#abort(`The picture could not be taken: ${errorText(err)}`);
-      }
+      if (this.#runId === run) await this.#shotFailed(err);
     } finally {
       if (this.#runId === run) this.#busy = false;
     }
   }
 
+  /** One lost shot must not cost the others. The dot is still there, so the next frame tries again. */
+  async #shotFailed(err) {
+    this.#failures++;
+    if (this.#failures < 3) {
+      this.#setUi({ phase: Phase.GUIDING, message: 'The camera did not answer. Hold still, trying again' });
+      return;
+    }
+    const text = `The picture could not be taken: ${errorText(err)}`;
+    if (this.#ui.shots < 2) {
+      await this.#abort(text);
+      return;
+    }
+    this.#busy = false;
+    this.#setUi({ phase: Phase.GUIDING });
+    await this.finish();
+    if (!this.#saveFailed) this.#setUi({ message: `${text}. The shots so far are being merged` });
+  }
+
   async #liveShot(id, run) {
+    let photo = -1;
     try {
       const index = this.#ui.shots;
-      const photo = this.#ui.map?.tracked ? await this.#engine.livePhoto() : -1;
+      photo = this.#ui.map?.tracked ? await this.#engine.livePhoto() : -1;
       if (this.#runId !== run) return;
 
       const blob = await this.#camera.takePhoto();
@@ -410,10 +432,12 @@ export class Session {
       );
       check.then(() => this.#maybeFinishLive(run));
       this.#checks.push(check);
-      this.#setUi({ shots: index + 1, phase: Phase.GUIDING });
+      this.#failures = 0;
+      this.#setUi({ shots: index + 1, phase: Phase.GUIDING, message: null });
     } catch (err) {
       if (this.#runId === run) {
-        await this.#abort(`The picture could not be taken: ${errorText(err)}`);
+        if (photo >= 0) await this.#engine.liveDrop(photo).catch(() => {});
+        if (this.#runId === run) await this.#shotFailed(err);
       }
     } finally {
       if (this.#runId === run) this.#busy = false;

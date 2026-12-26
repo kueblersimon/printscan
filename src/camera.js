@@ -1,4 +1,16 @@
 const MAX_PHOTO_SIDE = 4032;
+const PHOTO_TIMEOUT_MS = 8000;
+const MAX_EVENTS = 60;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withTimeout(promise, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer after ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 /** Scales down high-megapixel photo capabilities so the longer side is at most 4032 px. */
 export function photoSize(caps) {
@@ -79,10 +91,36 @@ export class Camera {
   #onReopen;
   #onError;
   #visibilityHandler = null;
+  #reopening = null;
+  #takingPhoto = false;
+  // Set when taking photos keeps failing: pictures then come from a large video stream.
+  #videoPhotos = false;
+  #events = [];
+  #settleMs;
 
-  constructor({ onReopen = () => {}, onError = () => {} } = {}) {
+  constructor({ onReopen = () => {}, onError = () => {}, settleMs = 900 } = {}) {
     this.#onReopen = onReopen;
     this.#onError = onError;
+    this.#settleMs = settleMs;
+  }
+
+  /** What happened to the camera so far, for the report. No picture and no place is part of it. */
+  get events() {
+    return this.#events.slice();
+  }
+
+  get settings() {
+    return typeof this.#track?.getSettings === 'function' ? this.#track.getSettings() : null;
+  }
+
+  #note(text) {
+    const s = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+    this.#events.push(`${s.toFixed(1)} ${text}`);
+    if (this.#events.length > MAX_EVENTS) this.#events.shift();
+  }
+
+  get #alive() {
+    return this.ready && !this.#track.muted;
   }
 
   get capabilities() {
@@ -121,8 +159,8 @@ export class Camera {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'environment',
-        width: { ideal: 1920 },
-        height: { ideal: 1440 },
+        width: { ideal: this.#videoPhotos ? 4032 : 1920 },
+        height: { ideal: this.#videoPhotos ? 3024 : 1440 },
       },
       audio: false,
     });
@@ -133,6 +171,7 @@ export class Camera {
 
     this.#stream = stream;
     this.#track = stream.getVideoTracks()[0] || null;
+    this.#watch(this.#track);
     if (this.#video) {
       this.#video.srcObject = stream;
       if (typeof this.#video.play === 'function') {
@@ -171,6 +210,34 @@ export class Camera {
 
     if (this.#zoomLevel !== null) await this.zoom(this.#zoomLevel);
     if (this.#torchOn) await this.torch(true);
+  }
+
+  /** iOS may end the stream at any time, for example when a photo fails. */
+  #watch(track) {
+    if (typeof track?.addEventListener !== 'function') return;
+    for (const type of ['mute', 'unmute']) track.addEventListener(type, () => this.#note(type));
+    track.addEventListener('ended', () => {
+      this.#note('stream ended');
+      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      // takePhoto brings the camera back by itself.
+      if (track !== this.#track || !this.#wantOpen || hidden || this.#takingPhoto) return;
+      this.#reopen().catch((err) => this.#onError(classifyOpenError(err)));
+    });
+  }
+
+  #reopen() {
+    this.#reopening ??= (async () => {
+      this.#note('reopening');
+      await this.#openStream();
+      // The first pictures of a new stream are dark and out of focus.
+      await delay(this.#settleMs);
+      const s = this.settings;
+      this.#note(`open again ${s?.width}x${s?.height}`);
+      this.#onReopen(this.capabilities);
+    })().finally(() => {
+      this.#reopening = null;
+    });
+    return this.#reopening;
   }
 
   async torch(on) {
@@ -217,18 +284,44 @@ export class Camera {
     return { data: img.data, width: w, height: h };
   }
 
-  /** Uses ImageCapture at full resolution when available, otherwise a full-size video frame. */
+  /**
+   * Uses ImageCapture at full resolution when available, otherwise a full-size video frame.
+   * On iPhones a failed photo can take the whole camera down, so it is opened again and the photo
+   * repeated before giving up.
+   */
   async takePhoto() {
-    if (this.#imageCapture) {
-      try {
-        const settings = photoSize(this.#photoCaps);
-        const blob = await this.#imageCapture.takePhoto(settings);
-        if (blob && blob.size > 0) return blob;
-      } catch {
-        // Fall back to grabbing a full-size video frame below.
+    this.#takingPhoto = true;
+    try {
+      let last = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!this.#wantOpen) break;
+        if (this.#reopening) await this.#reopening;
+        else if (!this.#alive) await this.#reopen();
+        const direct = this.#imageCapture && !this.#videoPhotos;
+        try {
+          const start = performance.now();
+          const blob = direct
+            ? await withTimeout(this.#imageCapture.takePhoto(photoSize(this.#photoCaps)), PHOTO_TIMEOUT_MS)
+            : await this.#videoPhoto();
+          if (!blob || blob.size === 0) throw new Error('empty photo');
+          this.#note(`${direct ? 'photo' : 'video photo'} ${Math.round(blob.size / 1024)} KB, ${Math.round(performance.now() - start)} ms`);
+          return blob;
+        } catch (err) {
+          last = err;
+          this.#note(`photo failed: ${err?.name || ''} ${err?.message || err}, track ${this.#track?.readyState}${this.#track?.muted ? ' muted' : ''}`);
+          if (attempt === 2) break;
+          if (direct && attempt === 1) this.#videoPhotos = true;
+          // The end of the stream is reported a moment later, and a dead one can still look alive.
+          await this.#reopen();
+        }
       }
+      throw new Error(`The camera stopped (${last?.message || 'closed'})`);
+    } finally {
+      this.#takingPhoto = false;
     }
+  }
 
+  async #videoPhoto() {
     const v = this.#video;
     if (!v || !v.videoWidth || !v.videoHeight) {
       throw new Error('The camera is not ready');
@@ -243,7 +336,12 @@ export class Camera {
       this.#photoCanvas.height = vh;
     }
     this.#photoCtx.drawImage(v, 0, 0, vw, vh);
-    return canvasToJpegBlob(this.#photoCanvas, 0.95);
+    try {
+      return await canvasToJpegBlob(this.#photoCanvas, 0.95);
+    } finally {
+      // Safari counts the memory of a canvas until it is empty.
+      this.#photoCanvas.width = this.#photoCanvas.height = 0;
+    }
   }
 
   close() {

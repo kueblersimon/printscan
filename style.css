@@ -178,6 +178,7 @@ button:disabled {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100% - 24px);
   padding: 8px 16px;
   border-radius: 20px;
@@ -645,6 +646,17 @@ button:disabled {
   font-size: 15px;
   line-height: 1.45;
   color: var(--text);
+}
+
+.report {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .tip-link {

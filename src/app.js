@@ -4,6 +4,8 @@ import { AutoStart, Cell, Hint, LiveMap, quadPoints } from './guide.js';
 import { ScanStore, Status, problems } from './scans.js';
 import { Phase, Session } from './session.js';
 
+// Shown in the report. Raise it with every published change.
+const VERSION = '1.4 web 2';
 const ACCENT = '#F2C14E';
 const FOUND = '#5BD99A';
 const SETTINGS_KEY = 'printscan.settings';
@@ -311,6 +313,25 @@ async function boot() {
     }
   }
 
+  /** Slowest and usual time for one preview frame, in ms. */
+  const stepTimes = [];
+
+  function report() {
+    const t = stepTimes.slice().sort((a, b) => a - b);
+    const last = scans[0];
+    return [
+      `PrintScan for the browser ${VERSION}`,
+      navigator.userAgent,
+      `Home Screen ${navigator.standalone}, window ${window.innerWidth}x${window.innerHeight}`,
+      `Settings ${JSON.stringify(session.settings)}`,
+      `Can ${JSON.stringify(camera.capabilities)}`,
+      `Camera ${JSON.stringify(camera.settings ?? null, (k, v) => (/Id$/.test(k) ? undefined : v))}`,
+      `Frames ${t.length}: usual ${Math.round(t[t.length >> 1] ?? 0)} ms, slowest ${Math.round(t[t.length - 1] ?? 0)} ms`,
+      last ? `Last scan ${last.status} ${last.width}x${last.height}, ${last.merged} of ${last.shots}, ${last.lens}, ${last.error ?? 'no error'}` : 'No scans',
+      ...(camera.events ?? []),
+    ].join('\n');
+  }
+
   function stopLoop() {
     loopRunning = false;
   }
@@ -321,7 +342,10 @@ async function boot() {
     (async () => {
       while (loopRunning) {
         if (activeScreen === 'camera') {
+          const start = performance.now();
           await session.step();
+          stepTimes.push(performance.now() - start);
+          if (stepTimes.length > 200) stepTimes.shift();
         }
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
@@ -358,7 +382,19 @@ async function boot() {
     session.finish();
   });
 
-  $('btn-info').addEventListener('click', () => showScreen('info'));
+  $('btn-info').addEventListener('click', () => {
+    $('report-text').textContent = report();
+    showScreen('info');
+  });
+  $('btn-report').addEventListener('click', async () => {
+    const text = report();
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else await navigator.clipboard.writeText(text);
+    } catch {
+      // Closed by the user. The text can still be selected.
+    }
+  });
   $('btn-info-close').addEventListener('click', () => showScreen('camera'));
 
   $('btn-scans').addEventListener('click', () => {
